@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>ASTRO HAULER - JUGGERNAUT EDITION</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&display=swap" rel="stylesheet">
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;}
+  body{background:#000;overflow:hidden;font-family:'Orbitron',sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;}
+  #gameCanvas{display:block;position:fixed;top:0;left:0;width:100%;height:100%;}
+
+  /* HUD */
+  #hud{position:fixed;top:0;left:0;right:0;pointer-events:none;z-index:10;display:flex;justify-content:space-between;padding:15px;}
+  .hud-box{text-shadow:0 0 5px currentColor;}
+  #creditsVal{font-size:24px; color:#ffff00;}
+  #livesVal{font-size:18px; color:#00ff00; margin-top:5px;}
+  #healthBar{width:150px;height:10px;border:1px solid #ff4444;margin-top:5px;background:rgba(50,0,0,0.5);}
+  #healthFill{width:100%;height:100%;background:#ff4444;transition:width 0.2s;}
+
+  /* Messages */
+  #msgArea{position:fixed;top:20%;width:100%;text-align:center;pointer-events:none;z-index:12;}
+  .msg{font-size:24px; color:#00d4ff; text-shadow:0 0 10px #00d4ff; margin-bottom:10px; font-weight:bold;}
+
+  /* Shop / Upgrade Screen */
+  #stationScreen{display:none;position:fixed;inset:0;background:rgba(0,10,20,0.95);z-index:100;align-items:center;justify-content:center;flex-direction:column;}
+  #stationScreen.open{display:flex;}
+  .shop-item{background:rgba(0,212,255,0.1);border:1px solid #00d4ff;padding:20px;margin:10px;width:300px;display:flex;justify-content:space-between;align-items:center;}
+  .buyBtn{background:#00d4ff;color:#000;border:none;padding:10px 20px;font-weight:bold;cursor:pointer;font-family:'Orbitron';}
+  .buyBtn:disabled{background:#333;color:#666;}
+  
+  /* Controls */
+  #touchControls{position:fixed;inset:0;pointer-events:none;z-index:15;}
+  #joystickWrap{position:absolute;bottom:40px;left:30px;width:130px;height:130px;pointer-events:all;}
+  #joystickBase{width:100%;height:100%;background:rgba(0,212,255,0.05);border:2px solid rgba(0,212,255,0.2);border-radius:50%;}
+  #joystickThumb{position:absolute;width:45px;height:45px;background:rgba(0,212,255,0.8);border-radius:50%;top:42.5px;left:42.5px;box-shadow:0 0 15px #00d4ff;}
+  
+  .actionBtn{position:absolute;width:80px;height:80px;border-radius:50%;pointer-events:all;display:flex;justify-content:center;align-items:center;font-weight:900;font-size:10px;text-transform:uppercase; box-shadow:0 0 10px currentColor;}
+  #bThrust{bottom:120px;right:30px;border:2px solid #ffaa00;color:#ffaa00;background:rgba(255,170,0,0.1);}
+  #bFire{bottom:30px;right:30px;border:2px solid #ff4444;color:#ff4444;background:rgba(255,68,68,0.1);}
+  #bTow{bottom:30px;right:130px;border:2px solid #00d4ff;color:#00d4ff;background:rgba(0,212,255,0.1); font-size:24px;}
+  
+  /* Minimap Hint */
+  #navArrow{position:fixed; width:0; height:0; border-left:10px solid transparent; border-right:10px solid transparent; border-bottom:20px solid #fff; pointer-events:none; opacity:0.5;}
+
+</style>
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+
+<div id="hud">
+  <div class="hud-box">
+    <div style="font-size:10px;color:#888">CREDITS / LIVES</div>
+    <div id="creditsVal">0</div>
+    <div id="livesVal">LIVES: 3</div>
+  </div>
+  <div class="hud-box" style="text-align:right">
+    <div style="font-size:10px;color:#ff4444">HULL INTEGRITY</div>
+    <div id="healthBar"><div id="healthFill"></div></div>
+  </div>
+</div>
+
+<div id="msgArea"></div>
+<div id="navArrow"></div>
+
+<div id="touchControls">
+  <div id="joystickWrap"><div id="joystickBase"></div><div id="joystickThumb"></div></div>
+  <div id="bThrust" class="actionBtn">THRUST</div>
+  <div id="bFire" class="actionBtn">FIRE</div>
+  <div id="bTow" class="actionBtn">🧲</div>
+</div>
+
+<div id="stationScreen">
+  <h1 style="color:#00d4ff;margin-bottom:20px;">EARTH ORBITAL DOCK</h1>
+  <div class="shop-item">
+    <span>HULL REPAIR (50cr)</span>
+    <button class="buyBtn" onclick="Shop.buy('heal')">BUY</button>
+  </div>
+  <div class="shop-item">
+    <span>WEAPON UPGRADE (500cr)</span>
+    <button class="buyBtn" onclick="Shop.buy('gun')">BUY</button>
+  </div>
+  <div class="shop-item">
+    <span>SHIELD CAPACITY (300cr)</span>
+    <button class="buyBtn" onclick="Shop.buy('shield')">BUY</button>
+  </div>
+  <button class="buyBtn" style="margin-top:20px;background:transparent;border:2px solid #fff;color:#fff;"
+ onclick="Shop.close()">DEPART</button>
+</div>
+
+<script>
+/* ════════════════════════════════════════════════════════════
+   GAME CONFIG & STATE
+   ════════════════════════════════════════════════════════════ */
+const CFG = {
+  worldW: 3000, worldH: 3000,
+  drag: 0.98,
+  // SWAPPED PLANETS
+  earthX: 400, earthY: 2600,
+  moonX: 2600, moonY: 2600,
+  colors: { moon:'#fff', earth:'#00d4ff', land:'#00ff00', pirate:'#ff0000', ast:'#aaa' }
+};
+
+const State = {
+  credits: 0,
+  maxHealth: 100, health: 100,
+  lives: 3,
+  fireLevel: 1,
+  bossTimer: 0,
+  respawning: false
+};
+
+const AudioSys = {
+  ctx: new (window.AudioContext || window.webkitAudioContext)(),
+  play(type) {
+    if(this.ctx.state === 'suspended') this.ctx.resume();
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.connect(g); g.connect(this.ctx.destination);
+    const t = this.ctx.currentTime;
+    
+    if(type==='shoot'){ osc.freq(800); osc.ramp(200,0.1); g.gain.val(0.1); g.ramp(0,0.1); osc.start(); osc.stop(t+0.1); }
+    if(type==='hit'){ osc.type='square'; osc.freq(100); osc.ramp(50,0.1); g.gain.val(0.1); g.ramp(0,0.1); osc.start(); osc.stop(t+0.1); }
+    if(type==='tow'){ osc.type='triangle'; osc.freq(400); g.gain.val(0.05); g.ramp(0,0.3); osc.start(); osc.stop(t+0.3); }
+    if(type==='cash'){ osc.freq(1200); osc.ramp(1800,0.2); g.gain.val(0.1); g.ramp(0,0.2); osc.start(); osc.stop(t+0.2); }
+    if(type==='boss'){ osc.type='sawtooth'; osc.freq(60); osc.ramp(20,1); g.gain.val(0.2); g.ramp(0,1); osc.start(); osc.stop(t+1); }
+  }
+};
+
+OscillatorNode.prototype.freq = function(v){this.frequency.setValueAtTime(v, AudioSys.ctx.currentTime)};
+OscillatorNode.prototype.ramp = function(v,d){this.frequency.linearRampToValueAtTime(v, AudioSys.ctx.currentTime+d)};
+GainNode.prototype.val = function(v){this.gain.setValueAtTime(v, AudioSys.ctx.currentTime)};
+GainNode.prototype.ramp = function(v,d){this.gain.linearRampToValueAtTime(v, AudioSys.ctx.currentTime+d)};
+
+/* ════════════════════════════════════════════════════════════
+   ENTITIES
+   ════════════════════════════════════════════════════════════ */
+class Entity {
+  constructor(x,y,r) { this.x=x; this.y=y; this.r=r; this.vx=0; this.vy=0; this.ang=0; this.dead=false; }
+  update() { this.x+=this.vx; this.y+=this.vy; }
+  dist(e) { return Math.hypot(this.x-e.x, this.y-e.y); }
+}
+
+class Ship extends Entity {
+  constructor() {
+    super(CFG.earthX, CFG.earthY, 15);
+    this.tether = null;
+  }
+  update() {
+    if(State.respawning) return;
+    this.vx *= CFG.drag;
+    this.vy *= CFG.drag;
+    this.x += this.vx; this.y += this.vy;
+    
+    if(this.x<0 || this.x>CFG.worldW) { this.vx*=-1; this.x=Math.max(0,Math.min(CFG.worldW,this.x)); }
+    if(this.y<0 || this.y>CFG.worldH) { this.vy*=-1; this.y=Math.max(0,Math.min(CFG.worldH,this.y)); }
+
+    if(this.tether) {
+      if(this.tether.dead) { this.tether = null; return; }
+      const dx = this.x - this.tether.x;
+      const dy = this.y - this.tether.y;
+      const dist = Math.hypot(dx, dy);
+      const wantDist = 60;
+      if(dist > wantDist) {
+        const k = 0.05;
+        const ax = (dx/dist) * (dist-wantDist) * k;
+        const ay = (dy/dist) * (dist-wantDist) * k;
+        this.tether.vx += ax;
+        this.tether.vy += ay;
+        this.vx -= ax * 0.1;
+        this.vy -= ay * 0.1;
+      }
+    }
+  }
+  draw(ctx) {
+    if(State.respawning) return;
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.rotate(this.ang);
+    ctx.strokeStyle = '#00d4ff'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(15,0); ctx.lineTo(-10,10); ctx.lineTo(-10,-10); ctx.closePath(); ctx.stroke();
+    if(keys.thrust) {
+      ctx.strokeStyle='#ffaa00'; ctx.beginPath(); ctx.moveTo(-12,0); ctx.lineTo(-25,0); ctx.stroke();
+    }
+    ctx.restore();
+    if(this.tether) {
+      ctx.strokeStyle = '#00d4ff';
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath(); ctx.moveTo(this.x, this.y); ctx.lineTo(this.tether.x, this.tether.y); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+}
+
+class Asteroid extends Entity {
+  constructor(x,y,size) {
+    super(x,y, size*12);
+    this.sizeType = size;
+    this.val = size===3?100 : size===2?50 : 25;
+    this.vx = (Math.random()-0.5); this.vy = (Math.random()-0.5);
+    this.pts = [];
+    for(let i=0;i<8;i++) this.pts.push(this.r * (0.8+Math.random()*0.4));
+  }
+  update() {
+    this.x += this.vx;
+    this.y += this.vy;
+    if(!Game.ship.tether || Game.ship.tether !== this) {
+      if(this.x < 0 || this.x > 1200) this.vx *= -1;
+      if(this.y < 0 || this.y > 1200) this.vy *= -1;
+    } else {
+      this.vx *= 0.95; this.vy *= 0.95;
+    }
+  }
+  draw(ctx) {
+    ctx.strokeStyle = '#aaa';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for(let i=0; i<8; i++){
+      let a = (i/8)*Math.PI*2;
+      ctx[i===0?'moveTo':'lineTo'](this.x+Math.cos(a)*this.pts[i], this.y+Math.sin(a)*this.pts[i]);
+    }
+    ctx.closePath(); ctx.stroke();
+    ctx.fillStyle = '#aaa'; ctx.font = '10px Orbitron'; ctx.textAlign='center';
+    ctx.fillText("$"+this.val, this.x, this.y+4);
+  }
+}
+
+class Pirate extends Entity {
+  constructor(x,y) { super(x,y,15); this.timer=0; }
+  update() {
+    const d = this.dist(Game.ship);
+    if(d < 600 && Game.ship.tether && !State.respawning) {
+      const ang = Math.atan2(Game.ship.y - this.y, Game.ship.x - this.x);
+      this.vx += Math.cos(ang) * 0.2;
+      this.vy += Math.sin(ang) * 0.2;
+      this.timer++;
+      if(this.timer > 60 && d < 400) {
+        Game.bullets.push(new Bullet(this.x, this.y, ang, false));
+        this.timer = 0;
+      }
+    } else {
+      if(Math.random()<0.01) {
+        const ang = Math.random()*Math.PI*2;
+        this.vx += Math.cos(ang)*0.5; this.vy += Math.sin(ang)*0.5;
+      }
+    }
+    this.vx *= 0.96; this.vy *= 0.96;
+    super.update();
+    if(this.x<0 || this.x>CFG.worldW) this.vx*=-1;
+    if(this.y<0 || this.y>CFG.worldH) this.vy*=-1;
+  }
+  draw(ctx) {
+    const isAggro = (this.dist(Game.ship) < 600 && Game.ship.tether);
+    ctx.strokeStyle = isAggro ? '#ff0000' : '#ff8800';
+    ctx.beginPath();
+    ctx.moveTo(this.x+15, this.y); ctx.lineTo(this.x-10, this.y+10); 
+    ctx.lineTo(this.x-5, this.y); ctx.lineTo(this.x-10, this.y-10);
+    ctx.closePath(); ctx.stroke();
+  }
+}
+
+class Juggernaut extends Entity {
+  constructor() {
+    super(Math.random()*CFG.worldW, 0, 50);
+    this.hp = 20;
+    this.shootTimer = 0;
+  }
+  update() {
+    const ang = Math.atan2(Game.ship.y - this.y, Game.ship.x - this.x);
+    this.vx += Math.cos(ang) * 0.05;
+    this.vy += Math.sin(ang) * 0.05;
+    this.vx *= 0.98; this.vy *= 0.98;
+    super.update();
+    
+    this.shootTimer++;
+    if(this.shootTimer > 100) {
+       for(let i=0; i<8; i++) {
+         Game.bullets.push(new Bullet(this.x, this.y, (i/8)*Math.PI*2, false));
+       }
+       this.shootTimer = 0;
+    }
+  }
+  draw(ctx) {
+    ctx.strokeStyle = '#ff00ff'; ctx.lineWidth = 4;
+    ctx.beginPath();
+    for(let i=0; i<6; i++) {
+      let a = (i/6)*Math.PI*2;
+      ctx[i===0?'moveTo':'lineTo'](this.x+Math.cos(a)*50, this.y+Math.sin(a)*50);
+    }
+    ctx.closePath(); ctx.stroke();
+    ctx.fillStyle = '#ff00ff'; ctx.textAlign='center';
+    ctx.fillText("BOSS: " + this.hp, this.x, this.y-60);
+  }
+}
+
+class Bullet extends Entity {
+  constructor(x,y,ang,isPlayer) {
+    super(x,y,2); 
+    this.vx = Math.cos(ang)*10; this.vy = Math.sin(ang)*10;
+    this.isPlayer = isPlayer;
+    this.life = 60;
+  }
+  update() { super.update(); this.life--; if(this.life<=0) this.dead=true; }
+  draw(ctx) {
+    ctx.fillStyle = this.isPlayer ? '#00d4ff' : '#ff0000';
+    ctx.beginPath(); ctx.arc(this.x, this.y, 4, 0, Math.PI*2);
+    ctx.fill();
+  }
+}
+
+/* ════════════════════════════════════════════════════════════
+   CORE SYSTEMS
+   ════════════════════════════════════════════════════════════ */
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+let keys = {thrust:false, fire:false, tow:false};
+
+const Game = {
+  ship: new Ship(),
+  asteroids: [],
+  pirates: [],
+  bullets: [],
+  stars: [],
+  boss: null,
+  cam: {x:0, y:0},
+  
+  init() {
+    this.stars = []; this.asteroids = []; this.pirates = [];
+    for(let i=0; i<200; i++) this.stars.push({ x:Math.random()*CFG.worldW, y:Math.random()*CFG.worldH, s:Math.random()*2 });
+    for(let i=0; i<20; i++) {
+      let sz = Math.random()<0.3 ? 3 : Math.random()<0.6 ? 2 : 1;
+      this.asteroids.push(new Asteroid(Math.random()*1000, Math.random()*1000, sz));
+    }
+    for(let i=0; i<5; i++) this.pirates.push(new Pirate(Math.random()*CFG.worldW, Math.random()*CFG.worldH));
+    resize();
+  },
+  
+  update() {
+    // Boss Timer (3 mins = 180 * 60 frames approx)
+    State.bossTimer++;
+    if(State.bossTimer > 10800 && !this.boss) {
+      this.boss = new Juggernaut();
+      uiMsg("JUGGERNAUT DETECTED");
+      AudioSys.play('boss');
+      State.bossTimer = 0;
+    }
+
+    if(State.health <= 0 && !State.respawning) {
+      this.handleDeath();
+    }
+    
+    if(!State.respawning) {
+      if(keys.left) this.ship.ang -= 0.08;
+      if(keys.right) this.ship.ang += 0.08;
+      if(keys.thrust) {
+        this.ship.vx += Math.cos(this.ship.ang)*0.2;
+        this.ship.vy += Math.sin(this.ship.ang)*0.2;
+      }
+    }
+    
+    this.cam.x = this.ship.x - canvas.width/2;
+    this.cam.y = this.ship.y - canvas.height/2;
+    this.cam.x = Math.max(0, Math.min(this.cam.x, CFG.worldW - canvas.width));
+    this.cam.y = Math.max(0, Math.min(this.cam.y, CFG.worldH - canvas.height));
+
+    this.ship.update();
+    this.asteroids.forEach(a => a.update());
+    this.pirates.forEach(p => p.update());
+    if(this.boss) {
+      this.boss.update();
+      if(this.boss.dead) this.boss = null;
+    }
+
+    for(let i=this.bullets.length-1; i>=0; i--) {
+      let b = this.bullets[i];
+      b.update();
+      if(b.dead) { this.bullets.splice(i,1); continue; }
+      
+      if(!b.isPlayer && !State.respawning && b.dist(this.ship) < this.ship.r) {
+        State.health -= 15;
+        AudioSys.play('hit');
+        b.dead = true;
+      }
+      if(b.isPlayer) {
+        this.pirates.forEach(p => {
+          if(p.dist(b) < p.r + 5) {
+             p.x = Math.random()*CFG.worldW; p.y = Math.random()*CFG.worldH;
+             b.dead = true; uiMsg("PIRATE REPELLED");
+          }
+        });
+        if(this.boss && b.dist(this.boss) < this.boss.r) {
+          this.boss.hp--;
+          b.dead = true;
+          if(this.boss.hp <= 0) {
+            this.boss.dead = true;
+            State.credits += 1000;
+            uiMsg("BOSS DESTROYED: +1000cr");
+          }
+        }
+      }
+    }
+    
+    [span_0](start_span)// DELIVERY CHECK (Distance to MOON - Now Bottom Right)[span_0](end_span)
+    if(this.ship.tether) {
+      const ast = this.ship.tether;
+      if(Math.hypot(ast.x - CFG.moonX, ast.y - CFG.moonY) < 180) {
+        State.credits += ast.val;
+        AudioSys.play('cash');
+        uiMsg("ORE DELIVERED: +" + ast.val);
+        let idx = this.asteroids.indexOf(ast);
+        if(idx>-1) this.asteroids.splice(idx,1);
+        this.ship.tether = null;
+        let sz = Math.random()<0.3 ? 3 : Math.random()<0.6 ? 2 : 1;
+        this.asteroids.push(new Asteroid(Math.random()*1000, Math.random()*1000, sz));
+      }
+    }
+    
+    document.getElementById('creditsVal').innerText = State.credits;
+    document.getElementById('livesVal').innerText = "LIVES: " + State.lives;
+    document.getElementById('healthFill').style.width = Math.max(0,State.health)+'%';
+  },
+
+  handleDeath() {
+    State.lives--;
+    State.respawning = true;
+    this.ship.tether = null; [span_1](start_span)// Unhook on death[span_1](end_span)
+    
+    if(State.lives <= 0) {
+       uiMsg("GAME OVER - RESETTING...");
+       setTimeout(() => location.reload(), 3000);
+    } else {
+       uiMsg("HULL BREACHED! RESPAWNING...");
+       setTimeout(() => {
+         this.ship.x = CFG.earthX; 
+         this.ship.y = CFG.earthY;
+         this.ship.vx = 0; this.ship.vy = 0;
+         State.health = State.maxHealth;
+         State.respawning = false;
+       }, 3000);
+    }
+  },
+
+  draw() {
+    ctx.fillStyle = '#000'; ctx.fillRect(0,0,canvas.width, canvas.height);
+    ctx.save();
+    ctx.translate(-this.cam.x, -this.cam.y);
+    
+    ctx.fillStyle = '#fff';
+    this.stars.forEach(s => {
+       let px = (s.x - (this.cam.x * 0.1) + CFG.worldW) % CFG.worldW; 
+       let py = (s.y - (this.cam.y * 0.1) + CFG.worldH) % CFG.worldH;
+       ctx.fillRect(px, py, s.s, s.s);
+    });
+
+    [span_2](start_span)// EARTH (Bottom Left)[span_2](end_span)
+    ctx.strokeStyle = '#0044ff'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(CFG.earthX, CFG.earthY, 200, 0, Math.PI*2); ctx.stroke();
+    ctx.fillStyle = 'rgba(0,100,255,0.1)'; ctx.fill();
+    ctx.font='20px Orbitron'; ctx.fillStyle='#00d4ff'; ctx.fillText('EARTH DOCK', CFG.earthX-70, CFG.earthY);
+
+    [span_3](start_span)// MOON (Bottom Right)[span_3](end_span)
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(CFG.moonX, CFG.moonY, 150, 0, Math.PI*2); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.1)'; ctx.fill();
+    ctx.fillStyle='#fff'; ctx.fillText('LUNA BASE', CFG.moonX-60, CFG.moonY);
+
+    this.asteroids.forEach(a => a.draw(ctx));
+    this.pirates.forEach(p => p.draw(ctx));
+    this.bullets.forEach(b => b.draw(ctx));
+    if(this.boss) this.boss.draw(ctx);
+    this.ship.draw(ctx);
+    ctx.restore();
+    
+    // NAV ARROW
+    let target = null;
+    if(this.ship.tether) target = {x:CFG.moonX, y:CFG.moonY};
+    else if(State.health < 50) target = {x:CFG.earthX, y:CFG.earthY};
+    
+    const arrow = document.getElementById('navArrow');
+    if(target) {
+        const dx = target.x - this.ship.x;
+        const dy = target.y - this.ship.y;
+        const ang = Math.atan2(dy, dx);
+        const scrX = (canvas.width/2) + Math.cos(ang)*150;
+        const scrY = (canvas.height/2) + Math.sin(ang)*150;
+        arrow.style.transform = `translate(${scrX}px, ${scrY}px) rotate(${ang+1.57}rad)`;
+        arrow.style.display = 'block';
+    } else { arrow.style.display = 'none'; }
+  }
+};
+
+const Shop = {
+  check() {
+    const dist = Math.hypot(Game.ship.x - CFG.earthX, Game.ship.y - CFG.earthY);
+    if(dist < 250) document.getElementById('stationScreen').classList.add('open');
+  },
+  buy(item) {
+    if(item==='heal' && State.credits>=50) {
+      State.credits-=50; State.health=State.maxHealth; uiMsg("REPAIRED");
+    }
+    if(item==='gun' && State.credits>=500) {
+      State.credits-=500; State.fireLevel++; uiMsg("WEAPONS UPGRADED");
+    }
+    if(item==='shield' && State.credits>=300) {
+      State.credits-=300; State.maxHealth+=50; State.health=State.maxHealth; uiMsg("HULL REINFORCED");
+    }
+  },
+  close() {
+    document.getElementById('stationScreen').classList.remove('open');
+    Game.ship.x += 50; Game.ship.y -= 50;
+  }
+};
+
+function uiMsg(txt) {
+  const m = document.getElementById('msgArea');
+  m.innerHTML = `<div class='msg'>${txt}</div>`;
+  setTimeout(()=>m.innerHTML='', 3000);
+}
+
+function loop() {
+  requestAnimationFrame(loop);
+  Game.update();
+  Game.draw();
+  Shop.check();
+}
+
+function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+window.onresize = resize;
+
+// INPUTS
+const jWrap = document.getElementById('joystickWrap');
+const jThumb = document.getElementById('joystickThumb');
+jWrap.ontouchmove = (e) => {
+  e.preventDefault();
+  const t = e.touches[0];
+  const r = jWrap.getBoundingClientRect();
+  const dx = t.clientX - (r.left + 65);
+  const dy = t.clientY - (r.top + 65);
+  const ang = Math.atan2(dy,dx);
+  jThumb.style.transform = `translate(${Math.cos(ang)*25}px, ${Math.sin(ang)*25}px)`;
+  Game.ship.ang = ang;
+  keys.thrust = true;
+};
+jWrap.ontouchend = () => { jThumb.style.transform = 'translate(0,0)'; keys.thrust = false; };
+
+document.getElementById('bThrust').ontouchstart = (e) => { e.preventDefault(); keys.thrust=true; };
+document.getElementById('bThrust').ontouchend = (e) => { e.preventDefault(); keys.thrust=false; };
+
+document.getElementById('bFire').ontouchstart = (e) => { 
+  e.preventDefault(); 
+  if(Game.ship.tether) {
+     Game.ship.tether = null; AudioSys.play('tow'); uiMsg("CARGO DROPPED");
+  } else {
+     AudioSys.play('shoot');
+     Game.bullets.push(new Bullet(Game.ship.x, Game.ship.y, Game.ship.ang, true));
+     if(State.fireLevel>1) {
+       Game.bullets.push(new Bullet(Game.ship.x, Game.ship.y, Game.ship.ang+0.2, true));
+       Game.bullets.push(new Bullet(Game.ship.x, Game.ship.y, Game.ship.ang-0.2, true));
+     }
+  }
+};
+
+document.getElementById('bTow').ontouchstart = (e) => { 
+  e.preventDefault(); 
+  if(Game.ship.tether) return;
+  let closest = null, minDist = 100;
+  Game.asteroids.forEach(a => {
+    let d = Math.hypot(Game.ship.x-a.x, Game.ship.y-a.y);
+    if(d < minDist) { minDist=d; closest=a; }
+  });
+  if(closest) { Game.ship.tether = closest; AudioSys.play('tow'); uiMsg("TOW LINK ESTABLISHED"); }
+};
+
+window.onkeydown = (e) => {
+  if(e.code==='ArrowLeft') keys.left=true;
+  if(e.code==='ArrowRight') keys.right=true;
+  if(e.code==='ArrowUp') keys.thrust=true;
+  if(e.code==='Space') document.getElementById('bFire').ontouchstart({preventDefault:()=>{}});
+};
+window.onkeyup = (e) => {
+  if(e.code==='ArrowLeft') keys.left=false;
+  if(e.code==='ArrowRight') keys.right=false;
+  if(e.code==='ArrowUp') keys.thrust=false;
+};
+
+Game.init();
+loop();
+
+</script>
+</body>
+</html>
